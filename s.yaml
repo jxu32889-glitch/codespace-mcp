@@ -1,0 +1,30 @@
+edition: 3.0.0
+name: codespace-mcp-fc
+access: default
+
+vars:
+  region: cn-hangzhou
+
+resources:
+  codespace_mcp_fc:
+    component: fc3
+    props:
+      region: ${vars.region}
+      functionName: codespace-mcp-fc
+      description: Codespace MCP on Aliyun FC
+      runtime: python3.10
+      code: ./aliyun
+      memorySize: 128
+      timeout: 60
+      internetAccess: true
+      triggers:
+        - triggerName: httpTrigger
+          triggerType: http
+          triggerConfig:
+            authType: anonymous
+            methods:
+              - GET
+              - POST
+      environmentVariables:
+        GITHUB_TOKEN: "填你的ghp令牌"
+        MCP_TOKEN: "填你自己编的密码"
