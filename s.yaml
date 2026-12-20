@@ -18,12 +18,6 @@ resources:
       memorySize: 128
       timeout: 60
       internetAccess: true
-      customRuntimeConfig:
-        command:
-          - python3
-        args:
-          - app.py
-        port: 9000
       triggers:
         - triggerName: httpTrigger
           triggerType: http
