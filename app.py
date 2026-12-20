@@ -3,6 +3,7 @@ import json
 import base64
 import urllib.request
 import urllib.error
+import urllib.parse
 
 GITHUB_API = "https://api.github.com"
 
@@ -78,70 +79,24 @@ def call_tool(name, args, token):
     n = resolve_name(args, token)
     enc = urllib.parse.quote(n, safe="")
     if name == "get_codespace":
-        c = gh("/user/codespaces/" + enc, token)
-        return summarize(c)
+        return summarize(gh("/user/codespaces/" + enc, token))
     if name == "start_codespace":
         gh("/user/codespaces/" + enc + "/start", token, "POST")
-        c = gh("/user/codespaces/" + enc, token)
-        s = summarize(c)
+        s = summarize(gh("/user/codespaces/" + enc, token))
         s["note"] = "已可用" if s.get("state") == "Available" else "当前状态 " + str(s.get("state")) + "，启动是异步的，请稍后用 get_codespace 查询直到 state=Available"
         return s
     if name == "stop_codespace":
         gh("/user/codespaces/" + enc + "/stop", token, "POST")
-        c = gh("/user/codespaces/" + enc, token)
-        s = summarize(c)
+        s = summarize(gh("/user/codespaces/" + enc, token))
         s["note"] = "已停止" if s.get("state") == "Shutdown" else "当前状态 " + str(s.get("state")) + "，停止是异步的，请稍后用 get_codespace 查询直到 state=Shutdown"
         return s
     raise Exception("未知工具: " + name)
 
 TOOLS = [
-    {
-        "name": "list_codespaces",
-        "description": "列出当前 GitHub 用户的 Codespaces，可按仓库或显示名过滤",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "repository": {"type": "string", "description": "owner/repo"},
-                "display_name": {"type": "string", "description": "Codespace 显示名"}
-            }
-        }
-    },
-    {
-        "name": "get_codespace",
-        "description": "查看一个 Codespace 的状态",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "repository": {"type": "string"},
-                "display_name": {"type": "string"}
-            }
-        }
-    },
-    {
-        "name": "start_codespace",
-        "description": "启动一个已停止的 Codespace。可传 name，或 repository + display_name 自动查找",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "repository": {"type": "string"},
-                "display_name": {"type": "string"}
-            }
-        }
-    },
-    {
-        "name": "stop_codespace",
-        "description": "停止一个运行中的 Codespace",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "repository": {"type": "string"},
-                "display_name": {"type": "string"}
-            }
-        }
-    }
+    {"name": "list_codespaces", "description": "列出当前 GitHub 用户的 Codespaces，可按仓库或显示名过滤", "inputSchema": {"type": "object", "properties": {"repository": {"type": "string", "description": "owner/repo"}, "display_name": {"type": "string", "description": "Codespace 显示名"}}}},
+    {"name": "get_codespace", "description": "查看一个 Codespace 的状态", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "repository": {"type": "string"}, "display_name": {"type": "string"}}}},
+    {"name": "start_codespace", "description": "启动一个已停止的 Codespace", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "repository": {"type": "string"}, "display_name": {"type": "string"}}}},
+    {"name": "stop_codespace", "description": "停止一个运行中的 Codespace", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "repository": {"type": "string"}, "display_name": {"type": "string"}}}}
 ]
 
 def make_response(status, body=None):
@@ -158,61 +113,47 @@ def make_response(status, body=None):
     return {"statusCode": status, "headers": headers, "body": body}
 
 def handler(event, context):
-    # FC HTTP 触发器传给 event 的结构可能是 dict 或 json 字符串
     if isinstance(event, str):
         try:
             event = json.loads(event)
         except Exception:
-            return make_response(400, "Invalid event")
+            event = {}
     if not isinstance(event, dict):
-        return make_response(400, "Invalid event")
+        event = {}
 
-    method = (event.get("httpMethod") or event.get("method") or "GET").upper()
+    rc = event.get("requestContext") or {}
+    hi = rc.get("http") or {}
+    method = (hi.get("method") or event.get("httpMethod") or "GET").upper()
     headers = event.get("headers") or {}
-    path = event.get("path") or event.get("rawPath") or "/"
+    path = hi.get("path") or event.get("rawPath") or "/"
 
     if method == "OPTIONS":
         return make_response(204, None)
-
     if method == "GET":
         return make_response(200, {"status": "ok", "service": "aliyun-fc-codespace-mcp"})
-
     if method != "POST":
         return make_response(405, "Method Not Allowed")
 
-    if path not in ("/mcp", "/", "/invoke"):
-        return make_response(404, "Not found")
-
     auth = headers.get("Authorization") or headers.get("authorization") or ""
-    mcp_token = os.environ.get("MCP_TOKEN", "")
-    expected = "Bearer " + mcp_token
-    if not mcp_token or auth != expected:
+    expected = "Bearer " + os.environ.get("MCP_TOKEN", "")
+    if not os.environ.get("MCP_TOKEN") or auth != expected:
         return make_response(401, "Unauthorized")
 
     raw = event.get("body") or ""
     if event.get("isBase64Encoded"):
         raw = base64.b64decode(raw).decode("utf-8")
     try:
-        body = json.loads(raw) if isinstance(raw, str) else raw
+        body = json.loads(raw) if isinstance(raw, str) and raw else raw
     except Exception:
         return make_response(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
 
     msgs = body if isinstance(body, list) else [body]
     responses = []
-
     for msg in msgs:
         m = msg.get("method")
         mid = msg.get("id")
         if m == "initialize":
-            responses.append({
-                "jsonrpc": "2.0",
-                "id": mid,
-                "result": {
-                    "protocolVersion": (msg.get("params") or {}).get("protocolVersion") or "2024-11-05",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "aliyun-fc-codespace-control", "version": "1.0.0"}
-                }
-            })
+            responses.append({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": (msg.get("params") or {}).get("protocolVersion") or "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "aliyun-fc-codespace-control", "version": "1.0.0"}}})
         elif m == "notifications/initialized":
             pass
         elif m == "ping":
@@ -220,32 +161,13 @@ def handler(event, context):
         elif m == "tools/list":
             responses.append({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif m == "tools/call":
-            tname = (msg.get("params") or {}).get("name")
-            targs = (msg.get("params") or {}).get("arguments") or {}
             try:
-                res = call_tool(tname, targs, os.environ.get("GITHUB_TOKEN", ""))
-                responses.append({
-                    "jsonrpc": "2.0",
-                    "id": mid,
-                    "result": {
-                        "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
-                        "isError": False
-                    }
-                })
+                res = call_tool((msg.get("params") or {}).get("name"), (msg.get("params") or {}).get("arguments") or {}, os.environ.get("GITHUB_TOKEN", ""))
+                responses.append({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], "isError": False}})
             except Exception as e:
-                responses.append({
-                    "jsonrpc": "2.0",
-                    "id": mid,
-                    "result": {
-                        "content": [{"type": "text", "text": str(e)}],
-                        "isError": True
-                    }
-                })
+                responses.append({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": str(e)}], "isError": True}})
         elif mid is not None:
             responses.append({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}})
-
     if not responses:
         return make_response(202, None)
-
-    out = responses[0] if len(responses) == 1 else responses
-    return make_response(200, out)
+    return make_response(200, responses[0] if len(responses) == 1 else responses)
