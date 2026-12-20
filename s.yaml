@@ -13,7 +13,7 @@ resources:
       functionName: codespace-mcp-fc
       description: Codespace MCP on Aliyun FC
       runtime: python3.10
-      code: ./aliyun
+      code: .
       handler: app.handler
       memorySize: 128
       timeout: 60
